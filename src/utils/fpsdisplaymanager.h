@@ -8,30 +8,30 @@
 #include <QObject>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QQueue>
 #include <QPointer>
 
-class QQuickItem;
 class QQuickWindow;
-class QScreen;
 
 WAYLIB_SERVER_BEGIN_NAMESPACE
 class WOutput;
+class WOutputRenderWindow;
 WAYLIB_SERVER_END_NAMESPACE
 
 WAYLIB_SERVER_USE_NAMESPACE
 
+// Counts the frames the compositor commits to its outputs. The compositor only
+// renders on demand, so the value drops towards zero on an idle desktop.
 class FpsDisplayManager : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(int currentFps READ currentFps NOTIFY currentFpsChanged)
     Q_PROPERTY(int maximumFps READ maximumFps NOTIFY maximumFpsChanged)
-    Q_PROPERTY(int displayRefreshRate READ displayRefreshRate NOTIFY refreshRateChanged)
     QML_ELEMENT
 
 public:
     explicit FpsDisplayManager(QObject *parent = nullptr);
-    ~FpsDisplayManager();
 
     Q_INVOKABLE void setTargetWindow(QQuickWindow *window);
     // TODO: Add setTargetOutput(WOutput* output) method for multi-screen FPS display support
@@ -39,53 +39,30 @@ public:
     Q_INVOKABLE void stop();
     Q_INVOKABLE void reset();
 
-    int currentFps() const { return qRound(m_currentFps); }
-    int maximumFps() const { return qRound(m_maximumFps); }
-    int displayRefreshRate() const { return m_displayRefreshRate; }
+    int currentFps() const { return m_currentFps; }
+    int maximumFps() const { return m_maximumFps; }
 
 Q_SIGNALS:
     void currentFpsChanged();
     void maximumFpsChanged();
-    void refreshRateChanged();
 
 private Q_SLOTS:
     void updateFps();
-    void onVSyncTimer();
-    void onScreenChanged(QScreen *screen);
+    void onRenderEnd(const QList<QPointer<WOutput>> &committedOutputs);
 
 private:
-    void updateRefreshAndInterval();
-    void updateTimerIntervals();
-    void updateFpsText();
-    void detectDisplayRefreshRate();
-    WOutput *getOutputForWindow() const;
-    WOutput *findBestOutput(const QVector<WOutput*> &outputs) const;
-    void invalidateCache();
+    void setFps(int current, int maximum);
 
-    QPointer<QQuickWindow> m_targetWindow;
+    QPointer<WOutputRenderWindow> m_targetWindow;
 
     QElapsedTimer m_timer;
     QTimer m_updateTimer;
-    QTimer m_vsyncTimer;
-    QQueue<qint64> m_vSyncTimes;
+    // Commit times of the last kSampleWindowMs. The key is never dereferenced.
+    QHash<WOutput *, QQueue<qint64>> m_frameTimes;
 
-    qreal m_currentFps = 0.0;
-    qreal m_averageFps = 0.0;
-    qreal m_maximumFps = 0.0;
-    qint64 m_lastUpdateTime = 0;
-    qint64 m_lastVSyncTime_precise = 0;
+    int m_currentFps = 0;
+    int m_maximumFps = 0;
 
-    int m_displayRefreshRate = 60;              // Display refresh rate in Hz
-    double m_preciseVSyncInterval = 16.67;      // Precise VSync interval in milliseconds
-    // Constants
-    static constexpr int kUpdateIntervalMs = 500;     // UI update frequency in milliseconds
-    static constexpr qint64 kCacheValidityMs = 5000;  // Cache validity: 5 seconds
-
-    // Cache for change detection
-    int m_lastReportedCurrentFps = -1;
-    int m_lastReportedMaximumFps = -1;
-
-    // Output caching for performance optimization
-    mutable QPointer<WOutput> m_cachedOutput;
-    mutable qint64 m_cacheTimestamp = 0;
+    static constexpr int kUpdateIntervalMs = 500;    // UI update frequency in milliseconds
+    static constexpr qint64 kSampleWindowMs = 1000;
 };
